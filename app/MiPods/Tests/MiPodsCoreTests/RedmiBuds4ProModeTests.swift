@@ -30,4 +30,23 @@ final class RedmiBuds4ProModeTests: XCTestCase {
         XCTAssertEqual(decoded.sequence, 4)
         XCTAssertEqual(decoded.status, 4)
     }
+
+    func testBatteryQueryDecodesAllThreeReadings() throws {
+        let battery = try XCTUnwrap(RedmiBuds4ProBattery(
+            payload: [0x04, 0x07, 0x43, 0x3E, 0x63], attribute: 0x07
+        ))
+        XCTAssertEqual(battery.left.percent, 67)
+        XCTAssertEqual(battery.right.percent, 62)
+        XCTAssertEqual(battery.chargingCase.percent, 99)
+    }
+
+    func testBatteryReportRejectsOtherAttributesAndShortValues() throws {
+        XCTAssertNil(RedmiBuds4ProBattery(payload: [0x04, 0x07, 0x43, 0x3E, 0x63], attribute: 0x00))
+        XCTAssertNil(RedmiBuds4ProBattery(payload: [0x03, 0x00, 0x43, 0x3E], attribute: 0x00))
+        let battery = try XCTUnwrap(RedmiBuds4ProBattery(
+            payload: [0x04, 0x00, 0xC3, 0xFF, 0x63], attribute: 0x00
+        ))
+        XCTAssertEqual(battery.left, BatteryLevel(percent: 67, isCharging: true))
+        XCTAssertEqual(battery.right, .unknown)
+    }
 }

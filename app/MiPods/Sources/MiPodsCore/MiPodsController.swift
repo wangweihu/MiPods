@@ -60,6 +60,8 @@ public final class MiPodsController: ObservableObject {
     private let transport = BLETransport()
     private let redmiModes = RedmiBuds4ProModeControl()
     private var redmiAddress: String?
+    private var lastRedmiAdvertisement: RedmiBuds4ProBattery?
+    private var redmiBatteryPollTask: Task<Void, Never>?
     private var isModePanelVisible = false
     private var connectTimeoutTask: Task<Void, Never>?
     private var pollTask: Task<Void, Never>?
@@ -70,7 +72,7 @@ public final class MiPodsController: ObservableObject {
         didSet { transport.targetMAC = targetMAC }
     }
 
-    /// Keeps battery reasonably fresh while a panel is open, without hammering the link.
+    /// Keeps battery readings current without holding a background control connection.
     public static let pollInterval: TimeInterval = 30
 
     public init() {
@@ -92,8 +94,7 @@ public final class MiPodsController: ObservableObject {
     public func stop() {
         pollTask?.cancel()
         connectTimeoutTask?.cancel()
-        redmiModes.stop()
-        redmiAddress = nil
+        stopRedmiBatteryPolling()
         transport.stop()
     }
 
@@ -198,34 +199,32 @@ public final class MiPodsController: ObservableObject {
             append("GATT 电量 \(bytes.hexString)")
 
         case .redmiBattery(let name, let address, let left, let right, let chargingCase):
+            let battery = RedmiBuds4ProBattery(left: left, right: right, chargingCase: chargingCase)
             let addressChanged = redmiAddress != address
             if addressChanged {
                 redmiModes.stop()
                 redmiAddress = address
+                lastRedmiAdvertisement = nil
             }
+            let advertisementChanged = lastRedmiAdvertisement != battery
+            lastRedmiAdvertisement = battery
             var updated = addressChanged ? MiPodsState() : state
             updated.isConnected = true
             updated.batteryFromAdvertisement = true
             updated.deviceName = name
-            updated.statusDetail = "通过 BLE 广播读取电量"
-            updated.leftBattery = left.percent
-            updated.rightBattery = right.percent
-            updated.caseBattery = chargingCase.percent
-            updated.isLeftCharging = left.isCharging
-            updated.isRightCharging = right.isCharging
-            updated.isCaseCharging = chargingCase.isCharging
-            let now = Date()
-            // Repeated advertisements only refresh the timestamp occasionally.
-            if updated == state, let lastUpdate = state.lastUpdate,
-               now.timeIntervalSince(lastUpdate) < 5 { return }
-            updated.lastUpdate = now
-            state = updated
-            if addressChanged, isModePanelVisible { redmiModes.start(address: address) }
+            // Repeated copies of an advertisement can contain values older than a direct read.
+            if advertisementChanged {
+                applyRedmiBattery(battery, to: &updated, source: "通过 BLE 广播读取电量")
+            }
+            if updated != state { state = updated }
+            if addressChanged {
+                startRedmiBatteryPolling()
+                if isModePanelVisible { redmiModes.start(address: address) }
+            }
 
         case .redmiBatteryUnavailable:
             guard state.batteryFromAdvertisement else { return }
-            redmiModes.stop()
-            redmiAddress = nil
+            stopRedmiBatteryPolling()
             state = MiPodsState()
             state.statusDetail = "等待耳机电量广播…"
 
@@ -238,8 +237,15 @@ public final class MiPodsController: ObservableObject {
     }
 
     private func handleRedmiMode(_ update: RedmiBuds4ProModeControl.Update) {
-        guard state.batteryFromAdvertisement, isModePanelVisible else { return }
+        guard state.batteryFromAdvertisement else { return }
         var updated = state
+        if case .battery(let battery) = update {
+            guard battery.left.isPresent || battery.right.isPresent || battery.chargingCase.isPresent else { return }
+            applyRedmiBattery(battery, to: &updated, source: "通过蓝牙控制连接读取电量")
+            state = updated
+            return
+        }
+        guard isModePanelVisible else { return }
         switch update {
         case .connecting:
             updated.redmiModeStatus = .connecting
@@ -252,8 +258,43 @@ public final class MiPodsController: ObservableObject {
         case .unavailable:
             updated.capabilities = []
             updated.redmiModeStatus = .unavailable
+        case .battery:
+            break
         }
         state = updated
+    }
+
+    private func applyRedmiBattery(_ battery: RedmiBuds4ProBattery, to updated: inout MiPodsState, source: String) {
+        updated.leftBattery = battery.left.percent
+        updated.rightBattery = battery.right.percent
+        updated.caseBattery = battery.chargingCase.percent
+        updated.isLeftCharging = battery.left.isCharging
+        updated.isRightCharging = battery.right.isCharging
+        updated.isCaseCharging = battery.chargingCase.isCharging
+        updated.statusDetail = source
+        updated.lastUpdate = Date()
+    }
+
+    private func startRedmiBatteryPolling() {
+        redmiBatteryPollTask?.cancel()
+        redmiBatteryPollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(Self.pollInterval)) }
+                catch { return }
+                guard let self, let address = self.redmiAddress else { return }
+                if !self.isModePanelVisible {
+                    self.redmiModes.start(address: address, session: .battery)
+                }
+            }
+        }
+    }
+
+    private func stopRedmiBatteryPolling() {
+        redmiBatteryPollTask?.cancel()
+        redmiBatteryPollTask = nil
+        redmiModes.stop()
+        redmiAddress = nil
+        lastRedmiAdvertisement = nil
     }
 
     /// Right after the GATT channel is ready.

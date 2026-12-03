@@ -19,14 +19,20 @@ struct RedmiBuds4ProModeConfig {
     }
 }
 
-/// Controls the paired M2132E1 via Xiaomi's FD2D service. Battery reporting uses BLE separately.
+/// Reads battery and controls listening modes on a paired M2132E1 via Xiaomi's FD2D service.
 @MainActor
 final class RedmiBuds4ProModeControl: NSObject {
     enum Update {
         case connecting
         case changing
         case confirmed(NoiseMode, applied: Bool)
+        case battery(RedmiBuds4ProBattery)
         case unavailable
+    }
+
+    enum Session {
+        case battery
+        case panel
     }
 
     private static let serviceUUID = IOBluetoothSDPUUID(data: Data([
@@ -47,11 +53,20 @@ final class RedmiBuds4ProModeControl: NSObject {
     private var didQuery = false
     private var strengths: [NoiseMode: UInt8] = [:]
     private var requestedMode: NoiseMode?
+    private var session: Session = .battery
+    private var readModeAfterBattery = false
 
     var isActive: Bool { device != nil }
 
-    func start(address: String) {
-        guard !isActive else { return }
+    func start(address: String, session: Session = .panel) {
+        if isActive {
+            if self.session == .battery, session == .panel {
+                self.session = .panel
+                readModeAfterBattery = true
+                onUpdate?(.connecting)
+            }
+            return
+        }
         guard let device = IOBluetoothDevice(addressString: address),
               device.isPaired(), device.isConnected(),
               device.name?.caseInsensitiveCompare("Redmi Buds 4 Pro") == .orderedSame else {
@@ -60,7 +75,9 @@ final class RedmiBuds4ProModeControl: NSObject {
         }
 
         self.device = device
-        onUpdate?(.connecting)
+        self.session = session
+        readModeAfterBattery = session == .panel
+        if session == .panel { onUpdate?(.connecting) }
         startTimeout(seconds: 8)
         if device.getServiceRecord(for: Self.serviceUUID) != nil {
             openChannel(on: device)
@@ -86,12 +103,20 @@ final class RedmiBuds4ProModeControl: NSObject {
         didQuery = false
         strengths.removeAll()
         requestedMode = nil
+        session = .battery
+        readModeAfterBattery = false
     }
 
     func refresh() {
         guard isActive, hostConfirmed, peerConfirmed, pending == nil else { return }
+        readModeAfterBattery = session == .panel
+        refreshBattery()
+    }
+
+    func refreshBattery() {
+        guard isActive, hostConfirmed, peerConfirmed, pending == nil else { return }
         startTimeout(seconds: 4)
-        request(.getConfig, RedmiBuds4ProModeConfig.identifier)
+        request(.getDeviceInfo, [0, 0, 0, 0x80])
     }
 
     func setMode(_ mode: NoiseMode) {
@@ -121,8 +146,9 @@ final class RedmiBuds4ProModeControl: NSObject {
     }
 
     private func fail() {
+        let hadPanel = session == .panel
         stop()
-        onUpdate?(.unavailable)
+        if hadPanel { onUpdate?(.unavailable) }
     }
 
     private func write(_ type: MessageType, _ opcode: Opcode, sequence: UInt8, payload: [UInt8]) {
@@ -140,10 +166,24 @@ final class RedmiBuds4ProModeControl: NSObject {
         write(.phoneRequest, opcode, sequence: sequence, payload: payload)
     }
 
-    private func readInitialMode() {
+    private func readInitialBattery() {
         guard hostConfirmed, peerConfirmed, !didQuery else { return }
         didQuery = true
-        request(.getConfig, RedmiBuds4ProModeConfig.identifier)
+        refreshBattery()
+    }
+
+    private func finishBatteryRead(_ battery: RedmiBuds4ProBattery?) {
+        if session == .battery {
+            stop()
+        } else if readModeAfterBattery {
+            readModeAfterBattery = false
+            startTimeout(seconds: 4)
+            request(.getConfig, RedmiBuds4ProModeConfig.identifier)
+        } else {
+            timeout?.cancel()
+            timeout = nil
+        }
+        if let battery { onUpdate?(.battery(battery)) }
     }
 
     private func receive(_ message: Message) {
@@ -157,6 +197,8 @@ final class RedmiBuds4ProModeControl: NSObject {
         guard message.status == 0 else {
             if opcode == .setConfig {
                 request(.getConfig, RedmiBuds4ProModeConfig.identifier)
+            } else if opcode == .getDeviceInfo {
+                finishBatteryRead(nil)
             } else {
                 fail()
             }
@@ -173,7 +215,9 @@ final class RedmiBuds4ProModeControl: NSObject {
         case .authConfirm:
             guard message.payload == [1] else { fail(); return }
             hostConfirmed = true
-            readInitialMode()
+            readInitialBattery()
+        case .getDeviceInfo:
+            finishBatteryRead(RedmiBuds4ProBattery(payload: message.payload, attribute: 0x07))
         case .getConfig:
             guard let config = RedmiBuds4ProModeConfig(payload: message.payload) else { fail(); return }
             timeout?.cancel()
@@ -200,10 +244,14 @@ final class RedmiBuds4ProModeControl: NSObject {
             guard answeredPeer, message.payload == [1, 0] else { return }
             write(.response, opcode, sequence: message.sequence, payload: [1])
             peerConfirmed = isActive
-            readInitialMode()
+            readInitialBattery()
         case .notifyConfig, .reportStatus:
             guard hostConfirmed, peerConfirmed else { return }
             write(.response, opcode, sequence: message.sequence, payload: [])
+            if isActive, opcode == .reportStatus,
+               let battery = RedmiBuds4ProBattery(payload: message.payload, attribute: 0x00) {
+                onUpdate?(.battery(battery))
+            }
             guard isActive, pending == nil, opcode == .notifyConfig,
                   let config = RedmiBuds4ProModeConfig(payload: message.payload) else { return }
             strengths[config.mode] = config.strength

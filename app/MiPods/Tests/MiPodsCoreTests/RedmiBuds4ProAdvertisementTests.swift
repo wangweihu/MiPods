@@ -29,7 +29,17 @@ final class RedmiBuds4ProAdvertisementTests: XCTestCase {
         XCTAssertEqual(reading.chargingCase.percent, 99)
     }
 
+    func testReadsBaseAdvertisementWithoutExtendedFields() throws {
+        let base = try XCTUnwrap(RedmiBuds4ProAdvertisement(Data(leftCharging.prefix(26))))
+        let extended = try XCTUnwrap(RedmiBuds4ProAdvertisement(Data(leftCharging)))
+        XCTAssertEqual(base.addresses, extended.addresses)
+        XCTAssertEqual(base.left, extended.left)
+        XCTAssertEqual(base.right, extended.right)
+        XCTAssertEqual(base.chargingCase, extended.chargingCase)
+    }
+
     func testRejectsTruncatedAndUnrelatedFrames() {
+        XCTAssertNil(RedmiBuds4ProAdvertisement(Data(leftCharging.prefix(25))))
         XCTAssertNil(RedmiBuds4ProAdvertisement(Data(leftCharging.dropLast())))
         var bytes = leftCharging
         bytes[4] = 0x36
