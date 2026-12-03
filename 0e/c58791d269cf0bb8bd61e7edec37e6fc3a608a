@@ -1,0 +1,58 @@
+app/MiPods/Tests/MiPodsCoreTests/RedmiBuds4ProAdvertisementTests.swift
+  s_4d36c94b616c09::t_824f569c19f57d 1-41
+app/MiPods/Sources/MiPodsMenuBar/HUDView.swift
+  s_4d36c94b616c09::t_999ce740ddda98 9,12-13
+app/MiPods/Sources/MiPodsCore/RedmiBuds4ProModeControl.swift
+  s_4d36c94b616c09::t_91386bc2780579 1-54,56-64,66,68-206,208-217,219,221-231,234,236-242,245-246,248,250-255,258,260-263
+  s_4d36c94b616c09::t_251192b594ecc6 207
+  s_4d36c94b616c09::t_a347de7e8a2549 55,65,67,218,220,232-233,235,243-244,247,249,256-257,259
+app/MiPods/Sources/MiPodsMenuBar/Titles.swift
+  s_4d36c94b616c09::t_251192b594ecc6 50-52
+app/MiPods/Tests/MiPodsCoreTests/RedmiBuds4ProModeTests.swift
+  s_4d36c94b616c09::t_cb5bdc1bd9653d 1-33
+app/MiPods/Sources/MiPodsMenuBar/HUDController.swift
+  s_4d36c94b616c09::t_6f82be21e60b38 30-32,75-89,91,94,96,99-106,109,115,118-119,123,131,137-146
+  s_4d36c94b616c09::t_0251b2d9c3b3d2 124-128
+app/MiPods/Sources/MiPodsCore/Protocol.swift
+  s_4d36c94b616c09::t_63aa52e5c527ab 60,62,67,70,79,122,126
+app/MiPods/Sources/MiPodsCore/BLETransport.swift
+  s_4d36c94b616c09::t_999ce740ddda98 55,150,163-165,173
+  s_4d36c94b616c09::t_63aa52e5c527ab 22,139-140,153
+  s_4d36c94b616c09::t_47097bb7e8b4c8 3,23,54,57,86,128,132-138,141,148-149,152,154-156,158-162,166-172,176-178,215,217,219,222,224,233,239,279-280,286
+  s_4d36c94b616c09::t_eb66620d76976d 56,142-147,151,157,174-175,196
+README.md
+  s_4d36c94b616c09::t_b7a750b5b27c5f 27-32
+app/MiPods/Sources/MiPodsCore/MiPodsController.swift
+  s_4d36c94b616c09::t_eb66620d76976d 12,207-216,222,224-226,229-231,287
+  s_4d36c94b616c09::t_251192b594ecc6 4-7,13,61-63,81,95-96,98-110,112,115-122,139-142,199-206,223,227-228,237-254,256
+  s_4d36c94b616c09::t_999ce740ddda98 217-221
+app/MiPods/Sources/MiPodsCore/RedmiBuds4ProAdvertisement.swift
+  s_4d36c94b616c09::t_47097bb7e8b4c8 5,13,16-21
+  s_4d36c94b616c09::t_17934c6926f63f 1-4,6-12,14-15,22-31
+app/MiPods/Sources/MiPodsMenuBar/PanelView.swift
+  s_4d36c94b616c09::t_eb66620d76976d 39-42
+  s_4d36c94b616c09::t_999ce740ddda98 208-213
+  s_4d36c94b616c09::t_251192b594ecc6 38,100-105,140-146
+app/MiPods/Sources/MiPodsMenuBar/MiPodsApp.swift
+  s_4d36c94b616c09::t_6f82be21e60b38 43-44,76,105-106,119-127
+  s_4d36c94b616c09::t_251192b594ecc6 94,169,173
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "0ec58791d269cf0bb8bd61e7edec37e6fc3a608a",
+  "prompts": {},
+  "logical_commit_id": "0ec58791d269cf0bb8bd61e7edec37e6fc3a608a",
+  "sessions": {
+    "s_4d36c94b616c09": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23b33-1027-7ca3-901e-e69c8c9947e5",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "wangweihu <wangweihu1@bigo.sg>",
+      "total_additions": 694,
+      "total_deletions": 148
+    }
+  }
+}
