@@ -1,0 +1,35 @@
+app/MiPods/Sources/MiPodsCore/RedmiBuds4ProModeControl.swift
+  s_4d36c94b616c09::t_34556a8c1d9a9b 22,29,33-37,56-57,61-69,78-80,106-107,111-116,119,149,151,169,172-186,200-201,218-220,247,251-254
+app/MiPods/Tests/MiPodsCoreTests/RedmiBuds4ProAdvertisementTests.swift
+  s_4d36c94b616c09::t_aca61db37b1f88 32-40,42
+app/MiPods/Sources/MiPodsCore/MiPodsController.swift
+  s_4d36c94b616c09::t_709ea7d971bbd9 63-64,75,97,202,207,209-210,215-223,227,240,242-248,261-262,265-297
+app/MiPods/Sources/MiPodsMenuBar/MiPodsApp.swift
+  s_4d36c94b616c09::t_709ea7d971bbd9 65
+app/MiPods/Tests/MiPodsCoreTests/RedmiBuds4ProModeTests.swift
+  s_4d36c94b616c09::t_e048d959fb30cb 33-51
+README.md
+  s_4d36c94b616c09::t_37f32f834bd52c 15,57
+app/MiPods/Sources/MiPodsCore/RedmiBuds4ProAdvertisement.swift
+  s_4d36c94b616c09::t_34556a8c1d9a9b 3-25,46-48
+  s_4d36c94b616c09::t_aca61db37b1f88 35-36
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "14c61a5fbd8999156f75c64aaabde517fa1dd3ac",
+  "prompts": {},
+  "logical_commit_id": "14c61a5fbd8999156f75c64aaabde517fa1dd3ac",
+  "sessions": {
+    "s_4d36c94b616c09": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23b33-1027-7ca3-901e-e69c8c9947e5",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "wangweihu <wangweihu1@bigo.sg>",
+      "total_additions": 948,
+      "total_deletions": 318
+    }
+  }
+}
