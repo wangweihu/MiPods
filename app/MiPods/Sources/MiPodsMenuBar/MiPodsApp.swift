@@ -40,6 +40,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var panel: NSPanel?
     private var hud: HUDController?
     private var touchBar: TouchBarController?
+    private let connectedImage = NSImage(systemSymbolName: "earbuds", accessibilityDescription: L10n.appName)
+    private let disconnectedImage = NSImage(systemSymbolName: "earbuds", accessibilityDescription: L10n.statusDisconnected)
 
     /// 观察 controller.state 变化，用于刷新菜单栏与（可见时）HUD。
     private var cancellables = Set<AnyCancellable>()
@@ -71,8 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
                 self.wasConnected = state.isConnected
 
-                // HUD 若正显示，实时刷新内容
-                self.hud?.updateIfVisible()
+                self.hud?.resizeIfNeeded()
             }
             .store(in: &cancellables)
 
@@ -87,15 +88,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.hud?.show()
             }
         }
-
-        // 冷启动时耳机可能已经连着：主动读一次，若已连接也弹一次 HUD
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-            guard let self, self.controller.state.isConnected else { return }
-            self.hud?.show()
-        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        controller.stop()
         hud?.hide()
     }
 
@@ -106,11 +102,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         statusItem = item
 
         if let button = item.button {
-            button.image = NSImage(
-                systemSymbolName: "earbuds",
-                accessibilityDescription: L10n.appName
-            )
-            button.image?.isTemplate = true    // 自动适配深浅色菜单栏
+            connectedImage?.isTemplate = true
+            disconnectedImage?.isTemplate = true
             button.imagePosition = .imageLeading
             button.action = #selector(togglePanel)
             button.target = self
@@ -123,30 +116,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateStatusItemTitle(_ state: MiPodsState) {
         guard let button = statusItem?.button else { return }
 
-        if state.isConnected {
-            // 已连接：图标 + 「左/右/盒」紧凑电量
-            button.title = " " + state.compactBatteryText
-            button.image = NSImage(
-                systemSymbolName: "earbuds",
-                accessibilityDescription: L10n.appName
-            )
+        let image = state.isConnected ? connectedImage : disconnectedImage
+        if button.image !== image { button.image = image }
 
-            // 低电变红，给用户一眼可见的警示
-            if let lowest = state.lowestBattery, lowest <= 20, !state.isAnyCharging {
-                button.contentTintColor = .systemRed
-            } else {
-                button.contentTintColor = nil
-            }
-        } else {
-            // 未连接：只留图标
-            button.title = ""
-            button.contentTintColor = nil
-            button.image = NSImage(
-                systemSymbolName: "earbuds",
-                accessibilityDescription: L10n.statusDisconnected
-            )
-        }
-        button.image?.isTemplate = true
+        let title = state.isConnected ? " " + state.compactBatteryText : ""
+        if button.title != title { button.title = title }
+
+        let isLow = state.lowestBattery.map { $0 <= 20 } ?? false
+        let tint: NSColor? = state.isConnected && isLow && !state.isAnyCharging ? .systemRed : nil
+        if button.contentTintColor != tint { button.contentTintColor = tint }
     }
 
     // MARK: - 面板
@@ -188,9 +166,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         // 面板成为 key window 时才挂 Touch Bar
         touchBar?.attach(to: hosting)
+        controller.setModePanelVisible(true)
     }
 
     private func closePanel() {
+        controller.setModePanelVisible(false)
         touchBar?.detach()
         panel?.orderOut(nil)
     }

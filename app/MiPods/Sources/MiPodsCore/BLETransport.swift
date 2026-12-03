@@ -1,5 +1,6 @@
 import Foundation
 import CoreBluetooth
+import IOBluetooth
 
 /// Transport over BLE GATT.
 ///
@@ -18,6 +19,8 @@ public final class BLETransport: NSObject {
         case name(String)
         case message(Message)
         case gattBattery([UInt8])
+        case redmiBattery(name: String, address: String, left: BatteryLevel, right: BatteryLevel, chargingCase: BatteryLevel)
+        case redmiBatteryUnavailable
         case log(String)
     }
 
@@ -48,6 +51,10 @@ public final class BLETransport: NSObject {
     private var sequence: UInt8 = 0
     private var isReady = false
     private var wantsScan = false
+    private var redmiLastSeen: ContinuousClock.Instant?
+    private var redmiAudioDevice: IOBluetoothDevice?
+    private var redmiExpiryTimer: DispatchSourceTimer?
+    private static let redmiBatteryTimeout: Duration = .seconds(20)
 
     public private(set) var state: TransportState = .idle
 
@@ -76,6 +83,7 @@ public final class BLETransport: NSObject {
             self.writeChar = nil
             self.notifyChar = nil
             self.isReady = false
+            self.clearRedmiBattery()
             self.setState(.idle)
         }
     }
@@ -117,8 +125,55 @@ public final class BLETransport: NSObject {
         // The earbuds advertise no service UUID, so a service filter would never match;
         // scan unfiltered and match on the Xiaomi company ID in manufacturer data.
         central.scanForPeripherals(withServices: nil,
-                                   options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+                                   options: [CBCentralManagerScanOptionAllowDuplicatesKey: true])
         if state != .connected { setState(.scanning) }
+    }
+
+    private func readRedmiBattery(_ manufacturerData: Data) -> Bool {
+        guard let reading = RedmiBuds4ProAdvertisement(manufacturerData),
+              let device = reading.addresses.lazy
+                  .compactMap({ IOBluetoothDevice(addressString: $0) })
+                  .first(where: {
+                      $0.isPaired() && $0.isConnected()
+                          && $0.name?.caseInsensitiveCompare("Redmi Buds 4 Pro") == .orderedSame
+                  }),
+              let address = device.addressString else { return false }
+
+        if redmiExpiryTimer == nil {
+            let timer = DispatchSource.makeTimerSource(queue: queue)
+            timer.schedule(deadline: .now() + .seconds(5), repeating: .seconds(5))
+            timer.setEventHandler { [weak self] in self?.expireRedmiBattery() }
+            redmiExpiryTimer = timer
+            timer.activate()
+        }
+        redmiLastSeen = .now
+        redmiAudioDevice = device
+        onEvent?(.redmiBattery(
+            name: device.name ?? "Redmi Buds 4 Pro",
+            address: address,
+            left: reading.left,
+            right: reading.right,
+            chargingCase: reading.chargingCase
+        ))
+        return true
+    }
+
+    private func expireRedmiBattery() {
+        guard let redmiLastSeen else { return }
+        // The paired audio link can stay up while the earbuds briefly stop advertising.
+        if redmiLastSeen.duration(to: .now) >= Self.redmiBatteryTimeout,
+           redmiAudioDevice?.isConnected() != true {
+            clearRedmiBattery()
+        }
+    }
+
+    private func clearRedmiBattery() {
+        guard redmiLastSeen != nil else { return }
+        redmiLastSeen = nil
+        redmiAudioDevice = nil
+        redmiExpiryTimer?.cancel()
+        redmiExpiryTimer = nil
+        onEvent?(.redmiBatteryUnavailable)
     }
 
     private func write(_ frame: [UInt8]) {
@@ -138,6 +193,7 @@ public final class BLETransport: NSObject {
 extension BLETransport: CBCentralManagerDelegate {
 
     public func centralManagerDidUpdateState(_ central: CBCentralManager) {
+        if central.state != .poweredOn { clearRedmiBattery() }
         switch central.state {
         case .poweredOn:
             scanIfPossible()
@@ -156,13 +212,16 @@ extension BLETransport: CBCentralManagerDelegate {
                                didDiscover peripheral: CBPeripheral,
                                advertisementData: [String: Any],
                                rssi RSSI: NSNumber) {
+        guard wantsScan, self.peripheral == nil else { return }
         var isXiaomi = false
+        let manufacturerData = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data
 
-        if let mfr = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data,
-           mfr.count >= 2 {
+        if let mfr = manufacturerData, mfr.count >= 2 {
             let company = UInt16(mfr[0]) | (UInt16(mfr[1]) << 8)
             isXiaomi = company == Self.xiaomiCompanyID
+            if isXiaomi, readRedmiBattery(mfr) { return }
         }
+        guard redmiLastSeen == nil else { return }
         let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name
         if !isXiaomi, let name,
            name.localizedCaseInsensitiveContains("xiaomi") || name.localizedCaseInsensitiveContains("redmi") {
@@ -171,14 +230,13 @@ extension BLETransport: CBCentralManagerDelegate {
         guard isXiaomi else { return }
 
         if let targetMAC, !targetMAC.isEmpty {
-            let mfrHex = (advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data)?
-                .hexString ?? ""
+            let mfrHex = manufacturerData?.hexString ?? ""
             guard mfrHex.contains(targetMAC) else { return }
         }
 
         if let name, !name.isEmpty { onEvent?(.name(name)) }
 
-        guard self.peripheral == nil else { return }
+        guard advertisementData[CBAdvertisementDataIsConnectable] as? Bool != false else { return }
         self.peripheral = peripheral
         peripheral.delegate = self
         central.stopScan()
@@ -218,12 +276,14 @@ extension BLETransport: CBCentralManagerDelegate {
     /// `retrieveConnectedPeripherals` avoids a dead end.
     public func connectKnownPeripheral() {
         queue.async {
-            guard self.central.state == .poweredOn, self.peripheral == nil else { return }
+            guard self.wantsScan, self.central.state == .poweredOn,
+                  self.peripheral == nil, self.redmiLastSeen == nil else { return }
             let candidates = self.central.retrieveConnectedPeripherals(
                 withServices: [CBUUID(string: "AF00")]
             )
             guard let candidate = candidates.first else { return }
             self.peripheral = candidate
+            self.central.stopScan()
             candidate.delegate = self
             self.setState(.connecting)
             self.onEvent?(.log("使用系统已连接外设重连"))

@@ -47,6 +47,9 @@ enum L10n {
     static let modeANC = "降噪"
     static let modeTransparency = "通透"
     static let modeWindNoise = "抗风噪"
+    static let redmiModeConnecting = "正在读取使用模式…"
+    static let redmiModeUnavailable = "暂时无法读取使用模式，点「刷新」重试"
+    static let redmiModeNotApplied = "耳机未切换，显示的是当前模式"
 
     /// 本耳机不支持任何降噪能力时的说明。
     /// M2529E1（耳夹式）为开放式结构，物理上无主动降噪，

@@ -27,6 +27,9 @@ final class HUDController {
     private weak var controller: MiPodsController?
 
     private var panel: NSPanel?
+    private var hosting: NSHostingView<HUDView>?
+    private var dismissalID = UUID()
+    private var isFadingOut = false
 
     /// 自动收起任务，重复触发时先取消旧的。
     private var dismissTask: Task<Void, Never>?
@@ -69,30 +72,38 @@ final class HUDController {
 
         let panel = panel ?? makePanel()
         self.panel = panel
+        dismissalID = UUID()
 
-        // 每次重建 hosting view —— 这样 HUDView 的 .onAppear 才会重播弹簧动画。
-        let hosting = NSHostingView(rootView: HUDView(state: controller.state))
-        hosting.frame.size = hosting.fittingSize
-        hosting.layoutSubtreeIfNeeded()
-        panel.setContentSize(hosting.fittingSize)
-        panel.contentView = hosting
+        if !panel.isVisible {
+            let hosting = NSHostingView(rootView: HUDView(controller: controller))
+            self.hosting = hosting
+            hosting.frame.size = hosting.fittingSize
+            hosting.layoutSubtreeIfNeeded()
+            panel.setContentSize(hosting.fittingSize)
+            panel.contentView = hosting
+            positionTopCenter(panel)
+            panel.alphaValue = 0
+            panel.orderFrontRegardless()
+            fadeIn(panel)
+        } else if isFadingOut {
+            fadeIn(panel)
+        }
+        isFadingOut = false
 
-        positionTopCenter(panel)
+        // 自动收起
+        let delay = autoDismissDelay
+        dismissTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.hide(animated: true)
+        }
+    }
 
-        // 淡入（AirPods 原版是从顶部轻微下落 + 淡入）
-        panel.alphaValue = 0
-        panel.orderFrontRegardless()   // 关键：不激活 App 也能显示
+    private func fadeIn(_ panel: NSPanel) {
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.22
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
             panel.animator().alphaValue = 1
-        }
-
-        // 自动收起
-        dismissTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(self!.autoDismissDelay * 1_000_000_000))
-            guard !Task.isCancelled else { return }
-            self?.hide(animated: true)
         }
     }
 
@@ -101,29 +112,38 @@ final class HUDController {
         dismissTask?.cancel()
         dismissTask = nil
         guard let panel else { return }
+        dismissalID = UUID()
 
         if animated {
+            let id = dismissalID
+            isFadingOut = true
             NSAnimationContext.runAnimationGroup { ctx in
                 ctx.duration = 0.18
                 panel.animator().alphaValue = 0
-            } completionHandler: {
-                panel.orderOut(nil)
+            } completionHandler: { [weak self] in
+                Task { @MainActor [weak self] in
+                    guard let self, self.dismissalID == id else { return }
+                    self.isFadingOut = false
+                    self.panel?.orderOut(nil)
+                }
             }
         } else {
+            isFadingOut = false
             panel.alphaValue = 0
             panel.orderOut(nil)
         }
     }
 
-    /// 状态变化时若 HUD 正在显示，刷新其内容（不重置弹簧动画）。
-    func updateIfVisible() {
-        guard let panel, panel.isVisible, let controller else { return }
-        let hosting = NSHostingView(rootView: HUDView(state: controller.state))
-        hosting.frame.size = hosting.fittingSize
-        hosting.layoutSubtreeIfNeeded()
-        panel.setContentSize(hosting.fittingSize)
-        panel.contentView = hosting
-        positionTopCenter(panel)
+    /// 内容尺寸变化时以原位置为中心调整窗口，保留现有视图和动画状态。
+    func resizeIfNeeded() {
+        guard let panel, panel.isVisible, let hosting else { return }
+        let size = hosting.fittingSize
+        let frame = panel.frame
+        guard size != frame.size else { return }
+        panel.setFrame(NSRect(x: (frame.midX - size.width / 2).rounded(),
+                              y: (frame.maxY - size.height).rounded(),
+                              width: size.width, height: size.height),
+                       display: true)
     }
 
     // MARK: - 窗口构造

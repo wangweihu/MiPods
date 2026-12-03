@@ -6,11 +6,11 @@ import MiPodsCore
 /// 这个视图只负责「长得像 AirPods 弹窗」，**不负责窗口**。
 /// 窗口层级、置顶、不抢焦点全部在 `HUDController` 里（那部分是实测定过的参数）。
 ///
-/// 复用要点：HUDController 每次弹出都会**重建** NSHostingView，
-/// 这样这里的 `.onAppear` 才会重新播放入场弹簧动画。
+/// 连接弹窗保留同一个视图，电量变化在窗口内更新。
 struct HUDView: View {
 
-    let state: MiPodsState
+    @ObservedObject var controller: MiPodsController
+    private var state: MiPodsState { controller.state }
 
     /// 弹簧动画触发标志：`onAppear` 时置 true。
     @State private var appeared = false

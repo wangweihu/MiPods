@@ -57,15 +57,17 @@ public struct Message: Equatable, Sendable {
     public var opcode: UInt8
     public var sequence: UInt8
     public var payload: [UInt8]
+    public var status: UInt8
 
-    public init(type: MessageType, opcode: UInt8, sequence: UInt8, payload: [UInt8] = []) {
+    public init(type: MessageType, opcode: UInt8, sequence: UInt8, payload: [UInt8] = [], status: UInt8 = 0) {
         self.type = type
         self.opcode = opcode
         self.sequence = sequence
         self.payload = payload
+        self.status = status
     }
 
-    /// Encodes the frame. Responses carry an explicit zero status byte.
+    /// Encodes the frame. Only responses carry a status byte.
     public func encode() -> [UInt8] {
         let length = payload.count + (type.isRequest ? 1 : 2)
         var bytes = Message.header
@@ -74,7 +76,7 @@ public struct Message: Equatable, Sendable {
         bytes.append(opcode)
         bytes.append(UInt8((length >> 8) & 0xFF))
         bytes.append(UInt8(length & 0xFF))
-        if !type.isRequest { bytes.append(0x00) }
+        if !type.isRequest { bytes.append(status) }
         bytes.append(sequence)
         bytes.append(contentsOf: payload)
         bytes.append(Message.trailer)
@@ -117,10 +119,11 @@ public struct FrameDecoder: Sendable {
             guard buffer.count >= total else { break }
             guard buffer[total - 1] == Message.trailer else { discard(1); continue }
 
+            let status = type.isRequest ? 0 : buffer[Self.fixedPrefix]
             let bodyStart = Self.fixedPrefix + (type.isRequest ? 0 : 1)
             let sequence = buffer[bodyStart]
             let payload = Array(buffer[(bodyStart + 1)..<(total - 1)])
-            messages.append(Message(type: type, opcode: buffer[4], sequence: sequence, payload: payload))
+            messages.append(Message(type: type, opcode: buffer[4], sequence: sequence, payload: payload, status: status))
             buffer.removeFirst(total)
         }
         return messages

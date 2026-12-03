@@ -35,10 +35,11 @@ struct PanelView: View {
             noiseModeSection
                 .padding(.horizontal, 18)
 
-            // 录音入口
-            recordingSection
-                .padding(.horizontal, 18)
-                .padding(.top, 14)
+            if !state.batteryFromAdvertisement {
+                recordingSection
+                    .padding(.horizontal, 18)
+                    .padding(.top, 14)
+            }
 
             infoSection
                 .padding(.horizontal, 18)
@@ -96,7 +97,12 @@ struct PanelView: View {
     private var noiseModeSection: some View {
         let modes = state.availableNoiseModes
 
-        if modes.isEmpty {
+        if modes.isEmpty && state.batteryFromAdvertisement {
+            Text(state.redmiModeStatus == .unavailable ? L10n.redmiModeUnavailable : L10n.redmiModeConnecting)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        } else if modes.isEmpty {
             // 不支持任何模式时：如实说明，而不是画三个灰按钮
             VStack(alignment: .leading, spacing: 4) {
                 Text(L10n.noModeSupport)
@@ -131,6 +137,13 @@ struct PanelView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
+                .disabled(state.batteryFromAdvertisement && state.redmiModeStatus == .changing)
+
+                if state.batteryFromAdvertisement && state.redmiModeStatus == .notApplied {
+                    Text(L10n.redmiModeNotApplied)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }
@@ -192,10 +205,12 @@ struct PanelView: View {
                 Text(L10n.infoUpdated)
                     .font(.system(size: 10))
                     .foregroundStyle(.tertiary)
-                Text(L10n.relativeTime(from: state.lastUpdate))
-                    .font(.system(size: 10))
-                    .foregroundStyle(.tertiary)
-                    .monospacedDigit()
+                TimelineView(.periodic(from: .now, by: 5)) { context in
+                    Text(L10n.relativeTime(from: state.lastUpdate, now: context.date))
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                        .monospacedDigit()
+                }
             }
         }
     }

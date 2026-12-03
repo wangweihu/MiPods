@@ -1,10 +1,16 @@
 import Foundation
 import Combine
 
+public enum RedmiModeStatus: Sendable, Equatable {
+    case connecting, ready, changing, notApplied, unavailable
+}
+
 /// Snapshot of everything the UI needs to render.
 public struct MiPodsState: Sendable, Equatable {
     public var isConnected = false
     public var isAuthenticated = false
+    public var batteryFromAdvertisement = false
+    public var redmiModeStatus: RedmiModeStatus = .connecting
 
     /// Bluetooth-advertised name, e.g. "Xiaomi 耳夹式耳机".
     public var deviceName = ""
@@ -52,6 +58,9 @@ public final class MiPodsController: ObservableObject {
     @Published public var state = MiPodsState()
 
     private let transport = BLETransport()
+    private let redmiModes = RedmiBuds4ProModeControl()
+    private var redmiAddress: String?
+    private var isModePanelVisible = false
     private var connectTimeoutTask: Task<Void, Never>?
     private var pollTask: Task<Void, Never>?
 
@@ -69,6 +78,7 @@ public final class MiPodsController: ObservableObject {
         transport.onEvent = { [weak self] event in
             Task { @MainActor [weak self] in self?.handle(event) }
         }
+        redmiModes.onUpdate = { [weak self] update in self?.handleRedmiMode(update) }
     }
 
     // MARK: - Lifecycle
@@ -82,11 +92,34 @@ public final class MiPodsController: ObservableObject {
     public func stop() {
         pollTask?.cancel()
         connectTimeoutTask?.cancel()
+        redmiModes.stop()
+        redmiAddress = nil
         transport.stop()
+    }
+
+    public func setModePanelVisible(_ visible: Bool) {
+        isModePanelVisible = visible
+        if visible {
+            if let redmiAddress { redmiModes.start(address: redmiAddress) }
+        } else {
+            redmiModes.stop()
+            if state.batteryFromAdvertisement {
+                state.capabilities = []
+                state.redmiModeStatus = .connecting
+            }
+        }
     }
 
     /// Pulls device info and run info. Cheap enough to call on every panel open.
     public func refresh() {
+        if state.batteryFromAdvertisement {
+            if redmiModes.isActive {
+                redmiModes.refresh()
+            } else if isModePanelVisible, let redmiAddress {
+                redmiModes.start(address: redmiAddress)
+            }
+            return
+        }
         guard state.isConnected else {
             append("未连接，忽略刷新")
             return
@@ -103,6 +136,10 @@ public final class MiPodsController: ObservableObject {
         }
         guard supports(mode) else {
             append("该型号不支持「\(mode.displayTitle)」")
+            return
+        }
+        if state.batteryFromAdvertisement {
+            redmiModes.setMode(mode)
             return
         }
         append("切换模式 → \(mode.displayTitle)")
@@ -160,12 +197,63 @@ public final class MiPodsController: ObservableObject {
             // reported by the vendor protocol, so this is a supplementary fast path.
             append("GATT 电量 \(bytes.hexString)")
 
+        case .redmiBattery(let name, let address, let left, let right, let chargingCase):
+            let addressChanged = redmiAddress != address
+            if addressChanged {
+                redmiModes.stop()
+                redmiAddress = address
+            }
+            var updated = addressChanged ? MiPodsState() : state
+            updated.isConnected = true
+            updated.batteryFromAdvertisement = true
+            updated.deviceName = name
+            updated.statusDetail = "通过 BLE 广播读取电量"
+            updated.leftBattery = left.percent
+            updated.rightBattery = right.percent
+            updated.caseBattery = chargingCase.percent
+            updated.isLeftCharging = left.isCharging
+            updated.isRightCharging = right.isCharging
+            updated.isCaseCharging = chargingCase.isCharging
+            let now = Date()
+            // Repeated advertisements only refresh the timestamp occasionally.
+            if updated == state, let lastUpdate = state.lastUpdate,
+               now.timeIntervalSince(lastUpdate) < 5 { return }
+            updated.lastUpdate = now
+            state = updated
+            if addressChanged, isModePanelVisible { redmiModes.start(address: address) }
+
+        case .redmiBatteryUnavailable:
+            guard state.batteryFromAdvertisement else { return }
+            redmiModes.stop()
+            redmiAddress = nil
+            state = MiPodsState()
+            state.statusDetail = "等待耳机电量广播…"
+
         case .message(let message):
             handle(message)
 
         case .log(let line):
             append(line)
         }
+    }
+
+    private func handleRedmiMode(_ update: RedmiBuds4ProModeControl.Update) {
+        guard state.batteryFromAdvertisement, isModePanelVisible else { return }
+        var updated = state
+        switch update {
+        case .connecting:
+            updated.redmiModeStatus = .connecting
+        case .changing:
+            updated.redmiModeStatus = .changing
+        case .confirmed(let mode, let applied):
+            updated.noiseMode = mode
+            updated.capabilities = [.hasANC, .hasTransparency]
+            updated.redmiModeStatus = applied ? .ready : .notApplied
+        case .unavailable:
+            updated.capabilities = []
+            updated.redmiModeStatus = .unavailable
+        }
+        state = updated
     }
 
     /// Right after the GATT channel is ready.
@@ -196,7 +284,7 @@ public final class MiPodsController: ObservableObject {
     /// Until then, calling this puts the device into a silent state for other requests,
     /// so it is never called automatically.
     public func requestAuthentication() {
-        guard state.isConnected else { return }
+        guard state.isConnected, !state.batteryFromAdvertisement else { return }
         let challenge = SAFER.randomChallenge()
         append("发起 SAFER+ 认证（注意：可能使设备转入静默）")
         transport.send(.authChallenge, payload: [0x01] + challenge)
