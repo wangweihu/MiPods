@@ -1,68 +1,96 @@
 # MiPods
 
-**让小米耳机在 macOS 上「像 AirPods 一样」** —— 菜单栏常驻电量、连接弹出 AirPods 式 HUD、
-Touch Bar 控制，全部通过逆向出的 BLE 协议实现，不依赖任何小米 SDK 或官方 App。
+MiPods 是 macOS 菜单栏工具，可以显示耳机电量、充电状态和连接弹窗。支持的机型还可以从面板切换使用模式。
 
 [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-macOS%2014%2B-lightgrey.svg)]()
-[![Swift](https://img.shields.io/badge/Swift-5.9-orange.svg)]()
 
-> 官方「小米互联服务」Mac 版里**完全没有耳机相关代码**（已全量二进制扫描确认），
-> 所以这确实是在补一个空白。测试机型：**Xiaomi 耳夹式耳机（M2529E1）**。
+## 已验证机型
 
----
+| 机型 | 左耳、右耳和充电盒电量 | 使用模式 |
+|---|---|---|
+| Redmi Buds 4 Pro（M2132E1） | 实机验证，支持充电指示 | 普通、降噪、通透，均已实机验证 |
+| Xiaomi 耳夹式耳机（M2529E1） | 上游实机验证，支持充电指示 | 该机型采用开放式耳夹设计，提供通话降噪 |
 
-## 截图
+Redmi Buds 4 Pro 的模式选择以耳机读回的状态为准。电量和充电状态会在现有弹窗内更新，连接弹窗的入场动画只在弹出时播放。
+
+## 安装与使用
+
+需要 **macOS 14 或更新版本**和 **Xcode**。从这个 fork 构建，即可获取 Redmi Buds 4 Pro 的支持。
+
+```bash
+git clone https://github.com/wangweihu/MiPods.git
+cd MiPods/app/MiPods
+make run
+```
+
+1. 首次启动时允许 MiPods 使用蓝牙。应用入口位于 macOS 菜单栏。
+2. 在「系统设置 → 蓝牙」中配对并连接 Redmi Buds 4 Pro。
+3. 点击菜单栏的耳机图标查看电量，待面板读出当前模式后，即可选择「普通」「降噪」或「通透」。关闭面板会释放模式控制连接。
+4. 如果面板暂时读不到模式，确认耳机仍在蓝牙设置中显示「已连接」，再点击「刷新」。
+
+上游的旧安装包早于这次 Redmi Buds 4 Pro 适配。[上游 v0.1.0](https://github.com/JackWPP/MiPods/releases/tag/v0.1.0)
+
+### 构建与测试
+
+```bash
+make app    # 构建 MiPods.app
+make test   # 运行协议和电量解析测试
+```
+
+`make run` 会先构建再打开应用。构建需要完整的 Xcode 工具链，可以用 `DEVELOPER_DIR` 指定 Xcode 安装位置。
+
+## 界面截图
+
+以下截图来自上游的 Xiaomi 耳夹式耳机版本。
 
 | 菜单栏 | 面板 |
 |---|---|
-| ![menubar](docs/screenshot-menubar.png) | ![panel](docs/screenshot-panel.png) |
+| ![菜单栏电量](docs/screenshot-menubar.png) | ![耳机电量面板](docs/screenshot-panel.png) |
 
-![HUD](docs/screenshot-hud.png)
+![连接弹窗](docs/screenshot-hud.png)
 
----
+## 电量与控制实现
 
-###### 兼容性
+### Redmi Buds 4 Pro（M2132E1）
 
-已在 **Xiaomi 耳夹式耳机（M2529E1）** 上完整验证。
+- MiPods 将 BLE 广播与 Mac 上已配对的耳机匹配，从广播读取左右耳和充电盒电量。广播暂停时，只要系统的蓝牙音频连接仍在，就保留最近一次读数和更新时间。
+- 打开面板后，MiPods 通过已配对耳机的蓝牙控制通道读取和切换模式。切换完成后再读回一次，以确认耳机实际采用的模式。
 
-**Redmi Buds 4 Pro（M2132E1）** 已实机验证左右耳和充电盒电量，以及普通、降噪、通透三档切换。
-在 macOS 蓝牙中连接耳机后，点开 MiPods 菜单栏面板即可查看并切换模式。面板关闭时会释放模式控制连接。
+### Xiaomi 耳夹式耳机（M2529E1）
 
-其他型号尚未实测，欢迎提 issue 附上你的 `GET_DEVICE_INFO` 输出。
+上游的电量读取使用 BLE GATT 的 `AF00` 服务。
 
-## 现在能做什么
+```
+服务 0xAF00
+  AF07  write            ← 发帧
+  AF08  notify           ← 收帧
+另外： 180A 设备信息 / 180F×2 标准电量 / FD2D / 01000100-...
 
-| 能力 | 状态 | 说明 |
+帧： FE DC BA | type | opcode | len(2,BE) | [status] | seq | payload | EF
+     type: 0xC4 手机请求 / 0x04 应答 / 0xC0 耳机请求 / 0xC7 耳机通知
+```
+
+关键 opcode：
+
+| opcode | 含义 | 需要认证 |
 |---|---|---|
-| 左右耳 + 充电盒电量 | ✅ 真机验证 | 免配对、免认证，连接后直接读取 |
-| 充电中指示 | ✅ 真机验证 | 电量字节 bit7 |
-| 菜单栏常驻显示 | ✅ 真机验证 | 显示 `左 / 右 / 盒`，低电变红 |
-| AirPods 式连接弹窗 | ✅ 真机验证 | 顶部居中、不抢焦点、盖住全屏 App |
-| 点开面板看详情 | ✅ 真机验证 | 三色电量环 + 设备信息 + 日志 |
-| Touch Bar 显示与控制 | ✅ 已验证构建 | 面板打开时出现电量与模式按钮 |
-| 降噪/通透切换 | ⚠️ 按型号 | 见下方「关于降噪」 |
-| 录音可用状态显示 | ✅ 真机验证 | 佩戴状态推导，见下方「关于录音」 |
-| 耳机本地录音导出 | 🔬 协议已还原 | 认证已攻克，卡在设备侧握手后续步骤 |
+| `0x02` | GET_DEVICE_INFO → 电量 TLV `0x07` = [左,右,盒] | ❌ 不需要 |
+| `0x09` | GET_RUN_INFO → 降噪状态等 | ❌ 不需要 |
+| `0x08` | SET_ANC `[0x02, 0x04, mode]` | ✅ 需要 |
+| `0x0E` | 主动上报（本机型电量在 TLV `0x04`） | — |
+| `0xF4` | 配置通知（`0x0C` = 佩戴状态） | — |
+| `0x50/0x51` | SAFER+ 挑战应答 | — |
 
-## 关于降噪：这付耳机没有 ANC
+电量字节：`bit7` = 充电中，低 7 位 = 百分比，`0xFF` = 未知。
 
-用户这付 **Xiaomi 耳夹式耳机（M2529E1）没有主动降噪**——它是开放式耳夹结构，
-包装与拆解都只标「3Mic + VPU AI **通话**降噪」。
+认证是**蓝牙风味 SAFER+**（128-bit key，8 轮），**没有固定密钥**——challenge 本身就是
+密钥，所以完全可以自研。实现见 [`Protocol.swift`](app/MiPods/Sources/MiPodsCore/Protocol.swift)。
 
-所以本项目**不会**画出三个点不动的降噪按钮，而是做**运行时能力探测**：
+## Xiaomi 耳夹式耳机的本地录音研究
 
-- 设备上报过非 `off` 的降噪模式 → 认为支持 ANC，显示对应按钮
-- 否则显示「本耳机不支持主动降噪」并解释原因
-
-同一套代码对 Redmi Buds 3 Pro / Buds 8 这类真有 ANC 的型号会自动显示
-普通 / 降噪 / 通透（/ 抗风噪）四档。
-
-## 关于录音：协议已还原，卡在设备侧会话状态
-
-这付耳机**自带录音与存储**（充电盒有独立蓝牙 SoC + 麦克风 + 录音按键，可离线录音）。
-为了挖它，我从 Aptoide 取了**手机端官方 App「小米耳机」`com.mi.earphone` 9.0.278**
-（MD5 已校验）用 jadx 完整反编译（12,091 个类），拿到了**整套录音文件协议**：
+Xiaomi 耳夹式耳机（M2529E1）**自带录音与存储**（充电盒有独立蓝牙 SoC + 麦克风 + 录音按键，可离线录音）。
+上游通过分析手机端官方 App「小米耳机」（`com.mi.earphone` 9.0.278），记录了以下录音协议字段。
 
 | config code | 作用 |
 |---|---|
@@ -98,87 +126,6 @@ Touch Bar 控制，全部通过逆向出的 BLE 协议实现，不依赖任何�
 ~~「认证需要闭源 native 库」~~（纯 Swift 已 MATCH）、
 ~~「充电盒不暴露 GATT 所以够不着」~~（走耳机自己通道即可）。
 
-## 协议摘要（真机实测）
-
-传输是 **BLE GATT**，不是经典蓝牙串口。这点很关键：不用配对、不影响 A2DP 音质。
-
-```
-服务 0xAF00
-  AF07  write            ← 发帧
-  AF08  notify           ← 收帧
-另外： 180A 设备信息 / 180F×2 标准电量 / FD2D / 01000100-...
-
-帧： FE DC BA | type | opcode | len(2,BE) | [status] | seq | payload | EF
-     type: 0xC4 手机请求 / 0x04 应答 / 0xC0 耳机请求 / 0xC7 耳机通知
-```
-
-关键 opcode：
-
-| opcode | 含义 | 需要认证 |
-|---|---|---|
-| `0x02` | GET_DEVICE_INFO → 电量 TLV `0x07` = [左,右,盒] | ❌ 不需要 |
-| `0x09` | GET_RUN_INFO → 降噪状态等 | ❌ 不需要 |
-| `0x08` | SET_ANC `[0x02, 0x04, mode]` | ✅ 需要 |
-| `0x0E` | 主动上报（本机型电量在 TLV `0x04`） | — |
-| `0xF4` | 配置通知（`0x0C` = 佩戴状态） | — |
-| `0x50/0x51` | SAFER+ 挑战应答 | — |
-
-电量字节：`bit7` = 充电中，低 7 位 = 百分比，`0xFF` = 未知。
-
-认证是**蓝牙风味 SAFER+**（128-bit key，8 轮），**没有固定密钥**——challenge 本身就是
-密钥，所以完全可以自研。实现见 [`Protocol.swift`](app/MiPods/Sources/MiPodsCore/Protocol.swift)。
-
-## 安装
-
-### 直接下载
-
-去 [Releases](https://github.com/JackWPP/MiPods/releases/latest) 下载 `MiPods-v*.zip`，
-解压后把 `MiPods.app` 拖进 `/Applications`。通用二进制（Apple Silicon + Intel），需要 **macOS 14+**。
-
-> **首次打开会被 Gatekeeper 拦**（未公证，个人项目没有 Apple 开发者账号）。
-> 右键点 App → 打开，或执行：
-> ```bash
-> xattr -dr com.apple.quarantine /Applications/MiPods.app
-> ```
-
-### 从源码构建
-
-需要 **Xcode**（不能只装 Command Line Tools —— CLT 缺 SwiftUI 宏插件，
-`@State` 会直接编译失败）。
-
-```bash
-git clone https://github.com/JackWPP/MiPods.git
-cd MiPods/app/MiPods
-make app     # 构建 + 打包成 .app
-make run     # 启动
-make test    # 跑协议回归测试
-```
-
-首次启动会请求蓝牙权限。装好后只住在菜单栏，没有 Dock 图标。
-
-## 构建
-
-```bash
-cd app/MiPods
-
-# 注意：必须用 Xcode 工具链。CLT 缺 SwiftUI 宏插件，@State 会编译失败。
-DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build
-
-# 打成 .app（必须！裸可执行文件拿不到蓝牙权限，也不会分配菜单栏图标）
-make app
-open MiPods.app
-```
-
-或直接 `make run`。
-
-运行测试（钉住真机抓包字节，防止协议回归）：
-
-```bash
-make test     # 13 个用例，全部对真实硬件抓包
-```
-
-可用的 make 目标：`build` / `test` / `app` / `run` / `demo`（自动开面板便于截图）/ `stop` / `clean` / `install`。
-
 ## 目录
 
 ```
@@ -186,7 +133,9 @@ app/MiPods/
   Sources/MiPodsCore/         协议层（与 UI 无关，可复用）
     Protocol.swift            帧编解码 + SAFER+
     Models.swift              电量/降噪/设备信息数据模型
-    BLETransport.swift        CoreBluetooth 传输
+    BLETransport.swift        CoreBluetooth 扫描与 GATT 传输
+    RedmiBuds4ProAdvertisement.swift  Redmi 电量广播解析
+    RedmiBuds4ProModeControl.swift    Redmi 使用模式控制
     MiPodsController.swift    状态机 + 对外 ObservableObject
   Tests/MiPodsCoreTests/      协议回归测试（真机抓包字节 + SAFER 向量）
   Sources/MiPodsMenuBar/      UI 层
@@ -209,11 +158,9 @@ tools/bleprobe/               协议探针（开发期工具）
 
 ## 已知限制
 
-1. **Touch Bar 无法常驻**。第三方拿不到 Control Strip：`com.apple.private.controlstrip`
-   是私有 entitlement，公开 API 无任何入口（已三条独立证据确认）。所以只在面板
-   打开时挂到窗口上。
-2. **充电盒电量只能走私有协议**，标准蓝牙电量服务只暴露左右耳。
-3. 需要 **macOS 14+**，需授予蓝牙权限。
+- Redmi Buds 4 Pro 的实机验证覆盖电量、充电状态和普通、降噪、通透三档。其他型号请参照上面的兼容表。
+- Touch Bar 控件依附于打开的面板，构建已验证。实际显示取决于 Mac 是否配有 Touch Bar。
+- Xiaomi 耳夹式耳机的本地录音导出仍处于研究阶段，详见上面的本地录音研究和项目研究记录。
 
 ---
 
@@ -225,6 +172,7 @@ tools/bleprobe/               协议探针（开发期工具）
 
 - [Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge)（GPL-3.0）— 小米/Redmi 耳机协议字段的早期参考
 - [ChristianVeneko/redmi-buds-bar](https://github.com/ChristianVeneko/redmi-buds-bar)（AGPL-3.0）— macOS 端的帧编解码与 SAFER+ 起步参考
+- [ncr/omarchy-headphones](https://github.com/ncr/omarchy-headphones/blob/main/PROTOCOL.md) — Redmi 耳机模式控制与协议握手的参考
 - [MasimbaTakudzwa/galaxy-buds-menubar](https://github.com/MasimbaTakudzwa/galaxy-buds-menubar)（GPL-3.0）— AirPods 式 HUD 的 NSPanel 思路
 
 `SAFER.response(to:)` 已按 SAFER+ 标准参数重写，并用真机 challenge/response 对验证。
